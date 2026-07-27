@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Neon Drifter</title>
+  <style>
+    body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background-color: #050510; touch-action: none; font-family: sans-serif; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #ui { position: absolute; top: 15px; width: 100%; text-align: center; color: #ff0055; text-shadow: 0 0 15px #ff0055; z-index: 10; pointer-events: none; font-style: italic; font-weight: 900; font-size: 1.5rem; letter-spacing: 2px;}
+    #left-zone { position: absolute; top: 0; left: 0; width: 50vw; height: 100vh; z-index: 5; }
+    #right-zone { position: absolute; top: 0; right: 0; width: 50vw; height: 100vh; z-index: 5; }
+    #game-over { position: absolute; top: 50%; width: 100%; text-align: center; color: #0ff; font-size: 2rem; display: none; z-index: 20; text-shadow: 0 0 20px #0ff; }
+  </style>
+</head>
+<body>
+  <div id="ui">SPEED: <span id="score">0</span></div>
+  <div id="game-over">SYSTEM FAILURE<br><span style="font-size:1rem">Tap to Reboot</span></div>
+  <div id="left-zone"></div>
+  <div id="right-zone"></div>
+
+  <script type="module">
+    import * as THREE from 'https://esm.sh/three@0.160.0';
+    import { EffectComposer } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/UnrealBloomPass.js';
+
+    let isGameOver = false;
+    let score = 0;
+    let speedMultiplier = 1.0;
+    const scoreEl = document.getElementById('score');
+    const gameOverEl = document.getElementById('game-over');
+
+    // 1. ENGINE & BLOOM PIPELINE
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x050510, 0.015);
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 200);
+    camera.position.set(0, 4, 12);
+    camera.lookAt(0, 0, -20);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: false });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    document.body.appendChild(renderer.domElement);
+
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 2.0, 0.3, 0.6);
+    composer.addPass(bloomPass);
+
+    // 2. THE WORLD (Neon Grid & Skyline)
+    const gridGeo = new THREE.PlaneGeometry(200, 400, 40, 80);
+    gridGeo.rotateX(-Math.PI / 2);
+    const gridMat = new THREE.MeshBasicMaterial({ color: 0x00ffff, wireframe: true, transparent: true, opacity: 0.3 });
+    const grid = new THREE.Mesh(gridGeo, gridMat);
+    grid.position.y = -2;
+    scene.add(grid);
+
+    // 3. THE DRIFTER (Vehicle)
+    const shipGroup = new THREE.Group();
+    const shipGeo = new THREE.ConeGeometry(1, 3, 3);
+    shipGeo.rotateX(Math.PI / 2);
+    const shipMat = new THREE.MeshBasicMaterial({ color: 0xff0055, wireframe: true });
+    const ship = new THREE.Mesh(shipGeo, shipMat);
+    shipGroup.add(ship);
+    
+    const engineGlow = new THREE.PointLight(0xff0055, 100, 10);
+    engineGlow.position.set(0, 0, 1.5);
+    shipGroup.add(engineGlow);
+    scene.add(shipGroup);
+
+    // 4. OBSTACLES (Procedural Generation)
+    const obstacles = [];
+    const obsGeo = new THREE.BoxGeometry(2, 4, 2);
+    const obsMat = new THREE.MeshBasicMaterial({ color: 0x00ffff, wireframe: true });
+
+    function spawnObstacle() {
+      if (isGameOver) return;
+      const obs = new THREE.Mesh(obsGeo, obsMat);
+      obs.position.set((Math.random() - 0.5) * 30, 0, -150);
+      obstacles.push(obs);
+      scene.add(obs);
+    }
+    setInterval(spawnObstacle, 400);
+
+    // 5. MOBILE TOUCH CONTROLS
+    let targetX = 0;
+    const leftZone = document.getElementById('left-zone');
+    const rightZone = document.getElementById('right-zone');
+
+    const steerLeft = (e) => { e.preventDefault(); targetX = -12; };
+    const steerRight = (e) => { e.preventDefault(); targetX = 12; };
+    const centerSteer = (e) => { e.preventDefault(); targetX = 0; };
+
+    leftZone.addEventListener('touchstart', steerLeft);
+    leftZone.addEventListener('touchend', centerSteer);
+    rightZone.addEventListener('touchstart', steerRight);
+    rightZone.addEventListener('touchend', centerSteer);
+
+    // Reboot on tap
+    document.body.addEventListener('touchstart', () => {
+      if(isGameOver) location.reload();
+    });
+
+    // 6. MAIN PHYSICS LOOP
+    const clock = new THREE.Clock();
+    
+    function animate() {
+      requestAnimationFrame(animate);
+      if (isGameOver) return;
+      
+      const delta = clock.getDelta();
+      score += Math.floor(delta * 100 * speedMultiplier);
+      scoreEl.innerText = score;
+      
+      // Speed scales up over time
+      speedMultiplier += delta * 0.02;
+
+      // Smooth steering
+      shipGroup.position.x += (targetX - shipGroup.position.x) * 5 * delta;
+      shipGroup.rotation.z = (targetX - shipGroup.position.x) * 0.05; // Banking
+      shipGroup.rotation.x = Math.sin(clock.getElapsedTime() * 10) * 0.05; // Engine vibration
+
+      // Move Grid for speed illusion
+      grid.position.z += 60 * speedMultiplier * delta;
+      if (grid.position.z > 20) grid.position.z = 0;
+
+      // Process Obstacles
+      for (let i = obstacles.length - 1; i >= 0; i--) {
+        const obs = obstacles[i];
+        obs.position.z += 60 * speedMultiplier * delta;
+
+        // Collision Detection (Bounding Spheres)
+        const dist = shipGroup.position.distanceTo(obs.position);
+        if (dist < 2.0) {
+          isGameOver = true;
+          gameOverEl.style.display = 'block';
+          engineGlow.color.setHex(0xffffff); // Flash white on death
+        }
+
+        if (obs.position.z > 20) {
+          scene.remove(obs);
+          obstacles.splice(i, 1);
+        }
+      }
+
+      composer.render();
+    }
+    
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      composer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>
