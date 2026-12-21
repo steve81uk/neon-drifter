@@ -61,16 +61,16 @@
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const s = await res.json();
       if (s.schema !== 'yggdrasil.space/1' || !s.kp || !s.wind || !s.mag) throw new Error('digest incomplete');
-      return { kp: s.kp.now, wind: s.wind.speed_kms, bz: s.mag.bz_nt, live: true };
+      // the measured 1-minute nowcast when there is one, else the last observed 3-hour value
+      return { kp: s.kp.nowcast ?? s.kp.now, wind: s.wind.speed_kms, bz: s.mag.bz_nt, live: true };
     }
     async function fromFeeds() {
       const res = await fetch(FEEDS_URL, { cache: 'no-store' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const line = (await res.text()).split('\n', 1)[0];
       const d = JSON.parse(line.slice(line.indexOf('=') + 1).replace(/;\s*$/, ''));
-      // NOAA flags each 3-hour Kp 'o' observed, 'e' estimated (the period in progress) or 'p' predicted
-      const started = new Date(d.made * 1000).toISOString().slice(0, 16);
-      const kp = d.space.kp.filter((k) => (k[2] === 'o' || k[2] === 'e') && k[0] <= started).pop()[1];
+      // NOAA's 3-hour Kp: 'o' observed; 'e' and 'p' are forecasts (the 'e' row runs high), so take the last observed
+      const kp = d.space.kp.filter((k) => k[2] === 'o').pop()[1];
       return { kp, wind: d.space.wind.at(-1)[1], bz: d.space.mag.at(-1)[2], live: true };
     }
     async function spaceWeather() {
