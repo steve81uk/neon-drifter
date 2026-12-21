@@ -51,20 +51,31 @@
     import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
     import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 
-    // 0. SPACE WEATHER from the Yggdrasil observatory (hourly NOAA SWPC snapshot, open to any site).
+    // 0. SPACE WEATHER from the Yggdrasil observatory (NOAA SWPC, refreshed hourly, open to any site).
+    // space.json is the 1 KB "now" digest; feeds.js (about 1 MB) is the fallback until it is published.
+    const SPACE_URL = 'https://steve81uk.github.io/yggdrasil-observatory/data/space.json';
     const FEEDS_URL = 'https://steve81uk.github.io/yggdrasil-observatory/data/feeds.js';
     const CALM = { kp: 2, wind: 400, bz: 0, live: false };
+    async function fromDigest() {
+      const res = await fetch(SPACE_URL, { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const s = await res.json();
+      if (s.schema !== 'yggdrasil.space/1' || !s.kp || !s.wind || !s.mag) throw new Error('digest incomplete');
+      return { kp: s.kp.now, wind: s.wind.speed_kms, bz: s.mag.bz_nt, live: true };
+    }
+    async function fromFeeds() {
+      const res = await fetch(FEEDS_URL, { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const line = (await res.text()).split('\n', 1)[0];
+      const d = JSON.parse(line.slice(line.indexOf('=') + 1).replace(/;\s*$/, ''));
+      // NOAA flags each 3-hour Kp 'o' observed, 'e' estimated (the period in progress) or 'p' predicted
+      const started = new Date(d.made * 1000).toISOString().slice(0, 16);
+      const kp = d.space.kp.filter((k) => (k[2] === 'o' || k[2] === 'e') && k[0] <= started).pop()[1];
+      return { kp, wind: d.space.wind.at(-1)[1], bz: d.space.mag.at(-1)[2], live: true };
+    }
     async function spaceWeather() {
-      try {
-        const res = await fetch(FEEDS_URL, { cache: 'no-store' });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const line = (await res.text()).split('\n', 1)[0];
-        const d = JSON.parse(line.slice(line.indexOf('=') + 1).replace(/;\s*$/, ''));
-        const kp = d.space.kp.filter((k) => k[2] === 'o').pop()[1];
-        return { kp, wind: d.space.wind.at(-1)[1], bz: d.space.mag.at(-1)[2], live: true };
-      } catch (err) {
-        return CALM;
-      }
+      try { return await fromDigest(); } catch (_) { /* not published yet, or offline: try the full feed */ }
+      try { return await fromFeeds(); } catch (_) { return CALM; }
     }
     const describe = (w) => {
       const sky = w.kp >= 5 ? 'GEOMAGNETIC STORM' : w.kp >= 4 ? 'ACTIVE' : 'QUIET';
