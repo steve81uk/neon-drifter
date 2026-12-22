@@ -3,38 +3,93 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Neon Drifter</title>
+  <title>Neon Drifter: Aurora</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M8 2 L14 14 L2 14 Z%22 fill=%22none%22 stroke=%22%23ff0055%22 stroke-width=%221.5%22/%3E%3C/svg%3E">
   <style>
-    body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background-color: #050510; touch-action: none; font-family: sans-serif; }
+    body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background-color: #050510; touch-action: none; font-family: sans-serif; user-select: none; -webkit-user-select: none; }
     canvas { display: block; width: 100vw; height: 100vh; }
-    #ui { position: absolute; top: 15px; width: 100%; text-align: center; color: #ff0055; text-shadow: 0 0 15px #ff0055; z-index: 10; pointer-events: none; font-style: italic; font-weight: 900; font-size: 1.5rem; letter-spacing: 2px;}
-    #left-zone { position: absolute; top: 0; left: 0; width: 50vw; height: 100vh; z-index: 5; }
-    #right-zone { position: absolute; top: 0; right: 0; width: 50vw; height: 100vh; z-index: 5; }
-    #game-over { position: absolute; top: 50%; width: 100%; text-align: center; color: #0ff; font-size: 2rem; display: none; z-index: 20; text-shadow: 0 0 20px #0ff; }
+    #ui { position: absolute; top: 15px; width: 100%; text-align: center; color: #ff0055; text-shadow: 0 0 15px #ff0055; z-index: 10; pointer-events: none; font-style: italic; font-weight: 900; font-size: 1.5rem; letter-spacing: 2px; }
+    #ui small { display: block; font-size: .7rem; font-style: normal; font-weight: 600; letter-spacing: 1px; color: #7fffd4; text-shadow: 0 0 8px #00ffaa; margin-top: 4px; }
+    #left-zone, #right-zone { position: absolute; top: 0; width: 50vw; height: 100vh; z-index: 5; }
+    #left-zone { left: 0; } #right-zone { right: 0; }
+    .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; z-index: 20; color: #0ff; text-shadow: 0 0 20px #0ff; background: rgba(5, 5, 16, .55); }
+    .overlay h1 { margin: 0; font-size: 2.4rem; font-style: italic; color: #ff0055; text-shadow: 0 0 20px #ff0055; letter-spacing: 3px; }
+    .overlay p { margin: .5rem 1rem; font-size: 1rem; max-width: 34rem; }
+    .overlay .wx { color: #7fffd4; font-size: .9rem; text-shadow: 0 0 10px #00ffaa; }
+    .overlay .go { margin-top: 1rem; font-size: 1.2rem; animation: pulse 1.4s infinite; }
+    @keyframes pulse { 50% { opacity: .35; } }
+    #game-over { display: none; }
+    #mute { position: absolute; top: 12px; right: 12px; z-index: 30; background: none; border: 1px solid #0ff5; color: #0ff; border-radius: 6px; font-size: 1.1rem; padding: 4px 9px; cursor: pointer; }
   </style>
+  <script type="importmap">
+    { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    } }
+  </script>
 </head>
 <body>
-  <div id="ui">SPEED: <span id="score">0</span></div>
-  <div id="game-over">SYSTEM FAILURE<br><span style="font-size:1rem">Tap to Reboot</span></div>
+  <div id="ui">SPEED: <span id="score">0</span><small id="wx-line"></small></div>
+  <div id="start" class="overlay">
+    <h1>NEON DRIFTER</h1>
+    <p>Drift under tonight's real aurora. Hold left or right (tap the halves, or arrow keys / A and D).</p>
+    <p class="wx" id="wx-start">Reading the solar wind…</p>
+    <p class="go">TAP OR PRESS ANY KEY</p>
+  </div>
+  <div id="game-over" class="overlay">
+    <h1>SYSTEM FAILURE</h1>
+    <p id="final"></p>
+    <p class="go">Tap or press any key to reboot</p>
+  </div>
+  <button id="mute" aria-label="Sound on or off">♪</button>
   <div id="left-zone"></div>
   <div id="right-zone"></div>
 
   <script type="module">
-    import * as THREE from 'https://esm.sh/three@0.160.0';
-    import { EffectComposer } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/EffectComposer.js';
-    import { RenderPass } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/RenderPass.js';
-    import { UnrealBloomPass } from 'https://esm.sh/three@0.160.0/examples/jsm/postprocessing/UnrealBloomPass.js';
+    import * as THREE from 'three';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 
-    let isGameOver = false;
-    let score = 0;
-    let speedMultiplier = 1.0;
-    const scoreEl = document.getElementById('score');
-    const gameOverEl = document.getElementById('game-over');
+    // 0. SPACE WEATHER from the Yggdrasil observatory (NOAA SWPC, refreshed hourly, open to any site).
+    // space.json is the 1 KB "now" digest; feeds.js (about 1 MB) is the fallback until it is published.
+    // ?space=<url> flies on a given digest instead (Constellation passes the space.json its page was built from)
+    const SPACE_URL = new URLSearchParams(location.search).get('space') || 'https://steve81uk.github.io/yggdrasil-observatory/data/space.json';
+    const FEEDS_URL = 'https://steve81uk.github.io/yggdrasil-observatory/data/feeds.js';
+    const CALM = { kp: 2, wind: 400, bz: 0, live: false };
+    async function fromDigest() {
+      const res = await fetch(SPACE_URL, { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const s = await res.json();
+      if (s.schema !== 'yggdrasil.space/1' || !s.kp || !s.wind || !s.mag) throw new Error('digest incomplete');
+      // the measured 1-minute nowcast when there is one, else the last observed 3-hour value
+      return { kp: s.kp.nowcast ?? s.kp.now, wind: s.wind.speed_kms, bz: s.mag.bz_nt, live: true };
+    }
+    async function fromFeeds() {
+      const res = await fetch(FEEDS_URL, { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const line = (await res.text()).split('\n', 1)[0];
+      const d = JSON.parse(line.slice(line.indexOf('=') + 1).replace(/;\s*$/, ''));
+      // NOAA's 3-hour Kp: 'o' observed; 'e' and 'p' are forecasts (the 'e' row runs high), so take the last observed
+      const kp = d.space.kp.filter((k) => k[2] === 'o').pop()[1];
+      return { kp, wind: d.space.wind.at(-1)[1], bz: d.space.mag.at(-1)[2], live: true };
+    }
+    async function spaceWeather() {
+      try { return await fromDigest(); } catch (_) { /* not published yet, or offline: try the full feed */ }
+      try { return await fromFeeds(); } catch (_) { return CALM; }
+    }
+    const describe = (w) => {
+      const sky = w.kp >= 5 ? 'GEOMAGNETIC STORM' : w.kp >= 4 ? 'ACTIVE' : 'QUIET';
+      return `KP ${w.kp.toFixed(1)} ${sky} · SOLAR WIND ${Math.round(w.wind)} KM/S · BZ ${w.bz.toFixed(1)} NT` +
+        (w.live ? ' · LIVE NOAA via YGGDRASIL' : ' · OFFLINE, CALM SKY');
+    };
+    // Quiet skies glow green; as Kp rises the curtains turn magenta, then red.
+    const auroraColour = (kp) => new THREE.Color(0x33ff99).lerp(new THREE.Color(kp >= 5 ? 0xff2255 : 0xcc33ff), Math.min(1, Math.max(0, (kp - 2) / 4)));
 
     // 1. ENGINE & BLOOM PIPELINE
     const scene = new THREE.Scene();
     scene.fog = new THREE.FogExp2(0x050510, 0.015);
-    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 200);
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 400);
     camera.position.set(0, 4, 12);
     camera.lookAt(0, 0, -20);
 
@@ -48,7 +103,7 @@
     const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 2.0, 0.3, 0.6);
     composer.addPass(bloomPass);
 
-    // 2. THE WORLD (Neon Grid & Skyline)
+    // 2. THE WORLD (Neon Grid)
     const gridGeo = new THREE.PlaneGeometry(200, 400, 40, 80);
     gridGeo.rotateX(-Math.PI / 2);
     const gridMat = new THREE.MeshBasicMaterial({ color: 0x00ffff, wireframe: true, transparent: true, opacity: 0.3 });
@@ -56,14 +111,37 @@
     grid.position.y = -2;
     scene.add(grid);
 
+    // 2b. THE AURORA: rippling additive curtains on the horizon, fog-free so they stay visible.
+    const auroraMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+      uniforms: { uTime: { value: 0 }, uColour: { value: new THREE.Color(0x33ff99) }, uPower: { value: 0.5 } },
+      vertexShader: `varying vec2 vUv; uniform float uTime;
+        void main() { vUv = uv; vec3 p = position;
+          p.z += sin(p.x * 0.04 + uTime * 0.6) * 12.0 + sin(p.x * 0.11 - uTime) * 4.0;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }`,
+      fragmentShader: `varying vec2 vUv; uniform float uTime; uniform vec3 uColour; uniform float uPower;
+        void main() {
+          float rays = 0.55 + 0.45 * sin(vUv.x * 90.0 + sin(vUv.x * 13.0 + uTime) * 4.0);
+          float fade = smoothstep(0.0, 0.15, vUv.y) * pow(1.0 - vUv.y, 1.6);
+          float edge = smoothstep(0.0, 0.08, vUv.x) * smoothstep(1.0, 0.92, vUv.x);
+          vec3 c = mix(uColour, vec3(0.2, 1.0, 0.6), 0.3 * (1.0 - vUv.y));
+          gl_FragColor = vec4(c * rays * fade * edge * uPower, 1.0);
+        }`,
+    });
+    const curtains = [];
+    for (let i = 0; i < 3; i++) {
+      const c = new THREE.Mesh(new THREE.PlaneGeometry(320, 70, 64, 1), auroraMat);
+      c.position.set((i - 1) * 60, 38 + i * 6, -230 - i * 25);
+      curtains.push(c);
+      scene.add(c);
+    }
+
     // 3. THE DRIFTER (Vehicle)
     const shipGroup = new THREE.Group();
     const shipGeo = new THREE.ConeGeometry(1, 3, 3);
     shipGeo.rotateX(Math.PI / 2);
     const shipMat = new THREE.MeshBasicMaterial({ color: 0xff0055, wireframe: true });
-    const ship = new THREE.Mesh(shipGeo, shipMat);
-    shipGroup.add(ship);
-    
+    shipGroup.add(new THREE.Mesh(shipGeo, shipMat));
     const engineGlow = new THREE.PointLight(0xff0055, 100, 10);
     engineGlow.position.set(0, 0, 1.5);
     shipGroup.add(engineGlow);
@@ -73,80 +151,191 @@
     const obstacles = [];
     const obsGeo = new THREE.BoxGeometry(2, 4, 2);
     const obsMat = new THREE.MeshBasicMaterial({ color: 0x00ffff, wireframe: true });
-
     function spawnObstacle() {
-      if (isGameOver) return;
       const obs = new THREE.Mesh(obsGeo, obsMat);
       obs.position.set((Math.random() - 0.5) * 30, 0, -150);
       obstacles.push(obs);
       scene.add(obs);
     }
-    setInterval(spawnObstacle, 400);
 
-    // 5. MOBILE TOUCH CONTROLS
-    let targetX = 0;
-    const leftZone = document.getElementById('left-zone');
-    const rightZone = document.getElementById('right-zone');
-
-    const steerLeft = (e) => { e.preventDefault(); targetX = -12; };
-    const steerRight = (e) => { e.preventDefault(); targetX = 12; };
-    const centerSteer = (e) => { e.preventDefault(); targetX = 0; };
-
-    leftZone.addEventListener('touchstart', steerLeft);
-    leftZone.addEventListener('touchend', centerSteer);
-    rightZone.addEventListener('touchstart', steerRight);
-    rightZone.addEventListener('touchend', centerSteer);
-
-    // Reboot on tap
-    document.body.addEventListener('touchstart', () => {
-      if(isGameOver) location.reload();
-    });
-
-    // 6. MAIN PHYSICS LOOP
-    const clock = new THREE.Clock();
-    
-    function animate() {
-      requestAnimationFrame(animate);
-      if (isGameOver) return;
-      
-      const delta = clock.getDelta();
-      score += Math.floor(delta * 100 * speedMultiplier);
-      scoreEl.innerText = score;
-      
-      // Speed scales up over time
-      speedMultiplier += delta * 0.02;
-
-      // Smooth steering
-      shipGroup.position.x += (targetX - shipGroup.position.x) * 5 * delta;
-      shipGroup.rotation.z = (targetX - shipGroup.position.x) * 0.05; // Banking
-      shipGroup.rotation.x = Math.sin(clock.getElapsedTime() * 10) * 0.05; // Engine vibration
-
-      // Move Grid for speed illusion
-      grid.position.z += 60 * speedMultiplier * delta;
-      if (grid.position.z > 20) grid.position.z = 0;
-
-      // Process Obstacles
-      for (let i = obstacles.length - 1; i >= 0; i--) {
-        const obs = obstacles[i];
-        obs.position.z += 60 * speedMultiplier * delta;
-
-        // Collision Detection (Bounding Spheres)
-        const dist = shipGroup.position.distanceTo(obs.position);
-        if (dist < 2.0) {
-          isGameOver = true;
-          gameOverEl.style.display = 'block';
-          engineGlow.color.setHex(0xffffff); // Flash white on death
-        }
-
-        if (obs.position.z > 20) {
-          scene.remove(obs);
-          obstacles.splice(i, 1);
+    // 5. SOUND: a generated synthwave loop. Tempo follows speed, the filter opens as you drift and as Kp rises.
+    class Synth {
+      constructor() {
+        this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+        this.master = this.ctx.createGain();
+        this.master.gain.value = 0.5;
+        this.master.connect(this.ctx.destination);
+        this.filter = this.ctx.createBiquadFilter();
+        this.filter.type = 'lowpass';
+        this.filter.Q.value = 8;
+        this.filter.connect(this.master);
+        this.noise = this.ctx.createBuffer(1, this.ctx.sampleRate * 0.2, this.ctx.sampleRate);
+        const ch = this.noise.getChannelData(0);
+        for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+        this.step = 0; this.next = 0; this.bpm = 110; this.drift = 0; this.kp = 2; this.on = true;
+        this.timer = setInterval(() => this.schedule(), 25);
+      }
+      note(freq, t, len, type, vol, dest) {
+        const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+        o.type = type; o.frequency.value = freq;
+        g.gain.setValueAtTime(vol, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+        o.connect(g).connect(dest || this.filter);
+        o.start(t); o.stop(t + len + 0.02);
+      }
+      hat(t, vol) {
+        const s = this.ctx.createBufferSource(), g = this.ctx.createGain(), hp = this.ctx.createBiquadFilter();
+        s.buffer = this.noise; hp.type = 'highpass'; hp.frequency.value = 7000;
+        g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+        s.connect(hp).connect(g).connect(this.master);
+        s.start(t); s.stop(t + 0.06);
+      }
+      schedule() {
+        if (!this.on) return;
+        const now = this.ctx.currentTime;
+        if (this.next < now) this.next = now + 0.05;
+        const sixteenth = 60 / this.bpm / 4;
+        const roots = [55, 55, 43.65, 49];                      // A, A, F, G: a minor synthwave loop
+        const arp = [0, 12, 7, 12, 3, 12, 7, 15];
+        while (this.next < now + 0.12) {
+          const t = this.next, s = this.step;
+          const root = roots[Math.floor(s / 16) % roots.length];
+          this.filter.frequency.setTargetAtTime(500 + this.drift * 2200 + this.kp * 180, t, 0.05);
+          this.note(root * Math.pow(2, arp[s % 8] / 12) * 2, t, sixteenth * 0.9, 'sawtooth', 0.11);
+          if (s % 4 === 0) this.note(root, t, sixteenth * 3.5, 'square', 0.14, this.master);
+          if (s % 2 === 1) this.hat(t, 0.05);
+          if (s % 32 === 0) this.note(root * 8 * Math.pow(2, 7 / 12), t, sixteenth * 14, 'triangle', 0.04, this.master);
+          this.step++; this.next += sixteenth;
         }
       }
+      crash() {
+        const t = this.ctx.currentTime;
+        this.on = false;
+        const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+        o.type = 'sawtooth';
+        o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.8);
+        g.gain.setValueAtTime(0.3, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
+        o.connect(g).connect(this.master); o.start(t); o.stop(t + 1);
+      }
+      restart() { this.on = true; this.step = 0; this.next = 0; }
+      setMuted(m) { this.master.gain.setTargetAtTime(m ? 0 : 0.5, this.ctx.currentTime, 0.02); }
+    }
 
+    // 6. STATE, CONTROLS AND RESTART
+    const scoreEl = document.getElementById('score');
+    const startEl = document.getElementById('start');
+    const gameOverEl = document.getElementById('game-over');
+    const muteEl = document.getElementById('mute');
+    let state = 'title', score = 0, speedMultiplier = 1, baseSpeed = 1, spawnEvery = 0.4, spawnClock = 0;
+    let targetX = 0, synth = null, muted = localStorage.getItem('nd-muted') === '1', weather = CALM;
+    const held = new Set();
+    muteEl.textContent = muted ? '✕♪' : '♪';
+
+    function applyWeather(w) {
+      weather = w;
+      const line = describe(w);
+      document.getElementById('wx-start').textContent = line;
+      document.getElementById('wx-line').textContent = line;
+      const colour = auroraColour(w.kp);
+      auroraMat.uniforms.uColour.value.copy(colour);
+      auroraMat.uniforms.uPower.value = 0.35 + Math.min(w.kp, 9) / 9 * 0.9;
+      gridMat.color.copy(new THREE.Color(0x00ffff).lerp(colour, 0.35));
+      baseSpeed = Math.min(1.6, Math.max(0.8, w.wind / 400));          // faster solar wind, faster run
+      spawnEvery = w.bz < -5 ? 0.3 : 0.4;                               // southward Bz brings more traffic
+      if (synth) synth.kp = w.kp;
+    }
+
+    function begin() {
+      if (!synth) { synth = new Synth(); synth.kp = weather.kp; synth.setMuted(muted); }
+      if (synth.ctx.state === 'suspended') synth.ctx.resume();
+      obstacles.forEach((o) => scene.remove(o));
+      obstacles.length = 0;
+      score = 0; speedMultiplier = baseSpeed; spawnClock = 0;
+      shipGroup.position.x = 0; engineGlow.color.setHex(0xff0055);
+      startEl.style.display = 'none'; gameOverEl.style.display = 'none';
+      synth.restart();
+      state = 'play';
+    }
+
+    function crash() {
+      state = 'over';
+      engineGlow.color.setHex(0xffffff);
+      const best = Math.max(score, Number(localStorage.getItem('nd-best') || 0));
+      localStorage.setItem('nd-best', best);
+      document.getElementById('final').textContent = `SPEED ${score} · BEST ${best}`;
+      gameOverEl.style.display = 'flex';
+      synth.crash();
+    }
+
+    const steer = () => { targetX = (held.has('R') ? 12 : 0) - (held.has('L') ? 12 : 0); };
+    const press = (side) => (e) => {
+      e.preventDefault();
+      if (state !== 'play') { begin(); return; }
+      held.add(side); steer();
+    };
+    const release = (side) => (e) => { e.preventDefault(); held.delete(side); steer(); };
+    for (const [id, side] of [['left-zone', 'L'], ['right-zone', 'R']]) {
+      const z = document.getElementById(id);
+      z.addEventListener('pointerdown', press(side));
+      z.addEventListener('pointerup', release(side));
+      z.addEventListener('pointercancel', release(side));
+      z.addEventListener('pointerleave', release(side));
+    }
+    for (const el of [startEl, gameOverEl]) el.addEventListener('pointerdown', (e) => { e.preventDefault(); begin(); });
+    const KEYS = { ArrowLeft: 'L', a: 'L', A: 'L', ArrowRight: 'R', d: 'R', D: 'R' };
+    window.addEventListener('keydown', (e) => {
+      if (e.repeat) return;
+      if (e.key === 'm' || e.key === 'M') { muteEl.click(); return; }
+      if (state !== 'play') { begin(); return; }
+      if (KEYS[e.key]) { held.add(KEYS[e.key]); steer(); }
+    });
+    window.addEventListener('keyup', (e) => { if (KEYS[e.key]) { held.delete(KEYS[e.key]); steer(); } });
+    muteEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      muted = !muted;
+      localStorage.setItem('nd-muted', muted ? '1' : '0');
+      muteEl.textContent = muted ? '✕♪' : '♪';
+      if (synth) synth.setMuted(muted);
+    });
+
+    // 7. MAIN PHYSICS LOOP
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const delta = Math.min(clock.getDelta(), 0.05);   // no teleporting after a background tab
+      const t = clock.getElapsedTime();
+      auroraMat.uniforms.uTime.value = t;
+      curtains.forEach((c, i) => { c.position.x = (i - 1) * 60 + Math.sin(t * 0.05 + i) * 20; });
+
+      if (state === 'play') {
+        score += Math.floor(delta * 100 * speedMultiplier);
+        scoreEl.innerText = score;
+        speedMultiplier += delta * 0.02;
+
+        shipGroup.position.x += (targetX - shipGroup.position.x) * 5 * delta;
+        shipGroup.rotation.z = (targetX - shipGroup.position.x) * 0.05;
+        shipGroup.rotation.x = Math.sin(t * 10) * 0.05;
+        if (synth) {
+          synth.bpm = 100 + speedMultiplier * 20;
+          synth.drift = Math.min(1, Math.abs(targetX - shipGroup.position.x) / 12);
+        }
+
+        grid.position.z += 60 * speedMultiplier * delta;
+        if (grid.position.z > 20) grid.position.z = 0;
+
+        spawnClock += delta;
+        while (spawnClock >= spawnEvery) { spawnClock -= spawnEvery; spawnObstacle(); }
+
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+          const obs = obstacles[i];
+          obs.position.z += 60 * speedMultiplier * delta;
+          if (shipGroup.position.distanceTo(obs.position) < 2.0) { crash(); break; }
+          if (obs.position.z > 20) { scene.remove(obs); obstacles.splice(i, 1); }
+        }
+      }
       composer.render();
     }
-    
+
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
@@ -154,6 +343,8 @@
       composer.setSize(window.innerWidth, window.innerHeight);
     });
 
+    applyWeather(CALM);
+    spaceWeather().then(applyWeather);
     animate();
   </script>
 </body>
