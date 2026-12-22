@@ -53,7 +53,8 @@
 
     // 0. SPACE WEATHER from the Yggdrasil observatory (NOAA SWPC, refreshed hourly, open to any site).
     // space.json is the 1 KB "now" digest; feeds.js (about 1 MB) is the fallback until it is published.
-    const SPACE_URL = 'https://steve81uk.github.io/yggdrasil-observatory/data/space.json';
+    // ?space=<url> flies on a given digest instead (Constellation passes the space.json its page was built from)
+    const SPACE_URL = new URLSearchParams(location.search).get('space') || 'https://steve81uk.github.io/yggdrasil-observatory/data/space.json';
     const FEEDS_URL = 'https://steve81uk.github.io/yggdrasil-observatory/data/feeds.js';
     const CALM = { kp: 2, wind: 400, bz: 0, live: false };
     async function fromDigest() {
